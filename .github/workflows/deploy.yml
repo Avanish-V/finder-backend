@@ -41,16 +41,26 @@ jobs:
       - name: Run tests
         run: ./gradlew clean test
 
-      # 5. Build Lambda JAR
-      - name: Build Lambda JAR
-        run: ./gradlew shadowJar
-
-      # 6. Configure AWS using GitHub OIDC
+      # 5. Configure AWS using GitHub OIDC
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN || 'arn:aws:iam::150916258157:role/GitHubActions-FinderSocialNetworking' }}
           aws-region: ${{ env.AWS_REGION }}
+
+      # 6. Fetch Firebase service account from Secrets Manager
+      - name: Fetch Firebase service account
+        run: |
+          mkdir -p src/main/resources/firebase
+          aws secretsmanager get-secret-value \
+            --secret-id collabit/firebase-service-account \
+            --region "$AWS_REGION" \
+            --query SecretString \
+            --output text > src/main/resources/firebase/firebase-service.json
+
+      # 7. Build Lambda JAR
+      - name: Build Lambda JAR
+        run: ./gradlew shadowJar
 
       # 7. Login to ECR
       - name: Login to Amazon ECR
