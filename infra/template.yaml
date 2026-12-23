@@ -105,8 +105,8 @@ Resources:
         Command:
           - com.iotabuild.campuscircle.realtime.apigateway.ChatConnectHandler::handleRequest
       Role: !GetAtt ChatLambdaExecutionRole.Arn
-      MemorySize: 1024
-      Timeout: 15
+      MemorySize: 2048
+      Timeout: 29
       Environment:
         Variables:
           SPRING_PROFILES_ACTIVE: !Ref SpringProfilesActive
@@ -140,8 +140,8 @@ Resources:
         Command:
           - com.iotabuild.campuscircle.realtime.apigateway.ChatEventHandler::handleRequest
       Role: !GetAtt ChatLambdaExecutionRole.Arn
-      MemorySize: 1024
-      Timeout: 15
+      MemorySize: 2048
+      Timeout: 29
       Environment:
         Variables:
           SPRING_PROFILES_ACTIVE: !Ref SpringProfilesActive

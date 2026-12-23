@@ -73,7 +73,7 @@ class ChatWebSocketHandlersTest {
         val handler = ChatConnectHandler(
             connectionRepositoryProvider = { repo },
             firebaseAuthProvider = { mock(FirebaseAuth::class.java) },
-            userRepositoryProvider = { mock(UserRepository::class.java) }
+            userExistsProvider = { false }
         )
 
         val res = handler.handleRequest(wsEvent(routeKey = "\$connect"), null)
@@ -89,13 +89,10 @@ class ChatWebSocketHandlersTest {
         `when`(token.uid).thenReturn("uid-unknown")
         `when`(auth.verifyIdToken("valid-jwt")).thenReturn(token)
 
-        val userRepo = mock(UserRepository::class.java)
-        `when`(userRepo.existsById("uid-unknown")).thenReturn(false)
-
         val handler = ChatConnectHandler(
             connectionRepositoryProvider = { repo },
             firebaseAuthProvider = { auth },
-            userRepositoryProvider = { userRepo }
+            userExistsProvider = { it != "uid-unknown" }
         )
 
         val res = handler.handleRequest(wsEvent(routeKey = "\$connect", queryToken = "valid-jwt"), null)
@@ -111,13 +108,10 @@ class ChatWebSocketHandlersTest {
         `when`(token.uid).thenReturn("uid-1")
         `when`(auth.verifyIdToken("valid-jwt")).thenReturn(token)
 
-        val userRepo = mock(UserRepository::class.java)
-        `when`(userRepo.existsById("uid-1")).thenReturn(true)
-
         val handler = ChatConnectHandler(
             connectionRepositoryProvider = { repo },
             firebaseAuthProvider = { auth },
-            userRepositoryProvider = { userRepo }
+            userExistsProvider = { it == "uid-1" }
         )
 
         val res = handler.handleRequest(wsEvent(routeKey = "\$connect", authHeader = "Bearer valid-jwt"), null)

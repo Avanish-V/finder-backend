@@ -3,7 +3,9 @@ name: Build and Deploy Lambda
 on:
   push:
     branches:
+      - main
       - master
+  workflow_dispatch:
 
 permissions:
   id-token: write
@@ -47,8 +49,8 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN || 'arn:aws:iam::150916258157:role/GitHubActions-FinderSocialNetworking' }}
+          aws-region: ${{ env.AWS_REGION }}
 
       # 7. Login to ECR
       - name: Login to Amazon ECR
@@ -63,6 +65,7 @@ jobs:
           docker build \
             -f Dockerfile.lambda \
             -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }} \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:latest \
             .
 
       # 9. Push image to ECR
@@ -70,29 +73,27 @@ jobs:
         env:
           ECR_REGISTRY: ${{ steps.ecr-login.outputs.registry }}
         run: |
-          docker push \
-            $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
 
-      # 10. Update Lambda
+      # 10. Update Lambdas
       - name: Deploy to Lambda
         env:
           ECR_REGISTRY: ${{ steps.ecr-login.outputs.registry }}
         run: |
-          aws lambda update-function-code \
-            --function-name "$LAMBDA_FUNCTION" \
-            --image-uri "$ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}" \
-            --publish
-          for fn in collabit-chat-ws-connect collabit-chat-ws-disconnect collabit-chat-ws-event; do
+          for fn in "$LAMBDA_FUNCTION" collabit-chat-ws-connect collabit-chat-ws-disconnect collabit-chat-ws-event; do
             aws lambda update-function-code \
               --function-name "$fn" \
               --image-uri "$ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}" \
-              --publish || true
+              --publish
           done
 
       # 11. Verify deployment
       - name: Verify Lambda
         run: |
-          aws lambda get-function \
-            --function-name "$LAMBDA_FUNCTION" \
-            --query 'Configuration.[FunctionName,LastUpdateStatus,State]' \
-            --output table
+          for fn in "$LAMBDA_FUNCTION" collabit-chat-ws-connect collabit-chat-ws-disconnect collabit-chat-ws-event; do
+            aws lambda get-function \
+              --function-name "$fn" \
+              --query 'Configuration.[FunctionName,LastUpdateStatus,State]' \
+              --output table
+          done
