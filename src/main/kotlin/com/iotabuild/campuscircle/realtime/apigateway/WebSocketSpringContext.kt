@@ -23,7 +23,10 @@ object WebSocketSpringContext {
                 webApplicationType = WebApplicationType.NONE
                 // Avoid running Flyway schema checks on every WebSocket Lambda cold start unless explicitly enabled
                 setDefaultProperties(
-                    mapOf("spring.flyway.enabled" to (System.getenv("SPRING_FLYWAY_ENABLED") ?: "false"))
+                    mapOf(
+                        "spring.flyway.enabled" to (System.getenv("SPRING_FLYWAY_ENABLED") ?: "false"),
+                        "spring.autoconfigure.exclude" to "org.springframework.cloud.function.serverless.web.ServerlessAutoConfiguration"
+                    )
                 )
             }
             return app.run().also { context = it }
