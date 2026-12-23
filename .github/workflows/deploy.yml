@@ -48,8 +48,8 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN || 'arn:aws:iam::150916258157:role/GitHubActions-FinderSocialNetworking' }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # 6. Fetch Firebase service account from Secrets Manager
-      - name: Fetch Firebase service account
+      # 6. Fetch prod secrets from Secrets Manager
+      - name: Fetch prod config and Firebase service account
         run: |
           mkdir -p src/main/resources/firebase
           aws secretsmanager get-secret-value \
@@ -57,6 +57,11 @@ jobs:
             --region "$AWS_REGION" \
             --query SecretString \
             --output text > src/main/resources/firebase/firebase-service.json
+          aws secretsmanager get-secret-value \
+            --secret-id collabit/application-prod-yaml \
+            --region "$AWS_REGION" \
+            --query SecretString \
+            --output text > src/main/resources/application-prod.yaml
 
       # 7. Build Lambda JAR
       - name: Build Lambda JAR
