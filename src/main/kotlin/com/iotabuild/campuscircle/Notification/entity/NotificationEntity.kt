@@ -2,6 +2,7 @@ package com.iotabuild.campuscircle.Notification.entity
 
 import jakarta.persistence.*
 import java.time.Instant
+import java.util.UUID
 
 @Entity
 @Table(
@@ -16,27 +17,32 @@ class NotificationEntity(
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    val id: Long = 0,
+    var id: Long = 0,
 
     @Column(name = "receiver_uid", nullable = false)
-    val receiverUid: String,
+    var receiverUid: String,
 
     @Column(name = "sender_uid", nullable = false)
-    val senderUid: String,
+    var senderUid: String,
 
     @Enumerated(EnumType.STRING)
-    val type: NotificationType,
+    var type: NotificationType,
 
     @Enumerated(EnumType.STRING)
-    val entityType: EntityType,
+    var entityType: EntityType,
 
-    val entityId: Long,
+    @Column(name = "entity_id", nullable = false)
+    var entityId: UUID,
 
-    val deepLink: String? = null,
+    var deepLink: String? = null,
+
+    var note: String? = null,
 
     @Column(name = "is_read")
     var isRead: Boolean = false,
 
     @Column(name = "created_at")
-    val createdAt: Instant = Instant.now()
-)
+    var createdAt: Instant = Instant.now()
+) {
+    constructor() : this(0, "", "", NotificationType.SYSTEM, EntityType.POST, UUID.randomUUID())
+}

@@ -1,5 +1,5 @@
 package com.iotabuild.campuscircle.Common.exception
 
-class PostNotFoundException(
-    postId: Long
-) : RuntimeException("Post not found with id: $postId")
+class PostNotFoundException(message: String) : RuntimeException(message) {
+    constructor(postId: Long) : this("Post not found with id: $postId")
+}

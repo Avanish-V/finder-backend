@@ -6,6 +6,10 @@ enum class SocketEventType {
 
     MESSAGE_SENT,
 
+    MESSAGES_READ,
+
+    MESSAGE_READ,
+
     NOTIFICATION_CREATED,
 
     USER_TYPING,
@@ -16,5 +20,7 @@ enum class SocketEventType {
 
     PING,
 
-    PONG
+    PONG,
+    
+    CHAT_UPDATED
 }

@@ -9,6 +9,8 @@ fun AuraTransactionEntity.toResponse() =
         userId = userId,
         amount = amount,
         type = type,
-        referenceId = referenceId,
+        sourceType = sourceType,
+        sourceId = sourceId,
+        description = description,
         createdAt = createdAt
     )

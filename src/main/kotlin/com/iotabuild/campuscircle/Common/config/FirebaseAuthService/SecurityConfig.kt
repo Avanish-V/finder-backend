@@ -25,6 +25,12 @@ class SecurityConfig(
                 // Allow all OPTIONS preflight requests
                 it.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 
+                // Health check and monitoring endpoints (must be first)
+                it.requestMatchers("/ping", "/health", "/api/ping", "/api/test", "/ws/**", "/error").permitAll()
+
+                // LiveKit webhooks and EventBridge reconciliation (each enforces its own cryptographic/secret auth)
+                it.requestMatchers("/api/v1/webhooks/livekit", "/api/v1/voice/reconcile").permitAll()
+
                 // Public endpoints
                 it.requestMatchers("/api/v1/users/view/**").permitAll()
                 it.requestMatchers(
@@ -36,7 +42,6 @@ class SecurityConfig(
                     "/api/v1/users/intents",
                     "/api/v1/users/looking-for"
                 ).permitAll()
-                it.requestMatchers("/ping", "/ws/**").permitAll()
                 
                 // Aura endpoints - all require authentication
                 it.requestMatchers(

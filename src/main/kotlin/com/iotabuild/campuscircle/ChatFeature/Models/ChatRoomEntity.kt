@@ -12,5 +12,14 @@ class ChatRoomEntity(
     val id: UUID = UUID.randomUUID(),
 
     @Column(name = "created_at", nullable = false)
-    val createdAt: LocalDateTime = LocalDateTime.now()
+    val createdAt: LocalDateTime = LocalDateTime.now(),
+
+    @Column(name = "status", nullable = false)
+    var status: String = "ACCEPTED",
+
+    @Column(name = "initiated_by_uid", nullable = true)
+    var initiatedByUid: String? = null,
+
+    @Column(name = "updated_at", nullable = true)
+    var updatedAt: LocalDateTime = LocalDateTime.now()
 )

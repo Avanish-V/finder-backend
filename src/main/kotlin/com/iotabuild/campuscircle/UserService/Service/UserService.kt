@@ -1,12 +1,16 @@
 package com.iotabuild.campuscircle.UserService.Service
 
 import com.google.firebase.auth.FirebaseToken
+import com.iotabuild.campuscircle.AuraFeature.dto.AuraLevel
 import com.iotabuild.campuscircle.Connections.repository.ConnectionRepository
 import com.iotabuild.campuscircle.Skills.SkillDto
 import com.iotabuild.campuscircle.UserService.Models.DTOs.*
 import com.iotabuild.campuscircle.UserService.Models.Entity.EducationEntity
 import com.iotabuild.campuscircle.UserService.Models.Entity.UserEntity
+import com.iotabuild.campuscircle.UserService.Models.Entity.UserMatchPreferenceEntity
 import com.iotabuild.campuscircle.UserService.Repository.CampusRepository
+import com.iotabuild.campuscircle.UserService.Repository.MatchPreferenceRepository
+import com.iotabuild.campuscircle.UserService.Repository.UserMatchPreferenceRepository
 import com.iotabuild.campuscircle.UserService.Repository.UserRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -16,7 +20,9 @@ class UserService(
     private val userRepository: UserRepository,
     private val campusRepository: CampusRepository,
     private val connectionRepository: ConnectionRepository,
-    private val userQueryService: UserQueryService
+    private val userQueryService: UserQueryService,
+    private val matchPreferenceRepository: MatchPreferenceRepository,
+    private val userMatchPreferenceRepository: UserMatchPreferenceRepository
 ) {
 
     @Transactional
@@ -61,6 +67,13 @@ class UserService(
     }
 
     @Transactional
+    fun updateLookingFor(firebaseToken: FirebaseToken, lookingFor: String): UserEntity {
+        val user = getOrCreateUser(firebaseToken)
+        user.lookingFor = lookingFor
+        return userRepository.save(user)
+    }
+
+    @Transactional
     fun updateCampus(firebaseToken: FirebaseToken, dto: Education): EducationEntity {
         val user = getOrCreateUser(firebaseToken)
 
@@ -88,6 +101,7 @@ class UserService(
 
     fun getUserById(userId: String, currentUid: String? = null): UserProfileResponse? {
         val user = userRepository.findById(userId).orElse(null) ?: return null
+        val match = getUserMatchPreferences(userId)
         val isCurrentUser = (currentUid != null && currentUid == userId)
 
         return UserProfileResponse(
@@ -96,6 +110,7 @@ class UserService(
                 name = user.name,
                 image = user.image,
                 summary = user.summary,
+                lookingFor = user.lookingFor,
                 tagline = user.tagline,
                 gender = user.gender
             ),
@@ -114,13 +129,13 @@ class UserService(
                 )
             },
             skills = user.skills,
-            summary = user.summary,
             isCurrentUser = isCurrentUser,
             githubUsername = user.githubUsername,
             aura = AuraInfo(
                 auraPoints = user.auraPoints,
                 level      = AuraLevel.fromPoints(user.auraPoints)
-            )
+            ),
+            matchPreferences = match
         )
     }
 
@@ -162,5 +177,53 @@ class UserService(
         user.githubUsername = githubUsername
         user.skills = verifiedSkills
         return userRepository.save(user)
+    }
+
+    // Match Preferences
+    fun getAllMatchPreferences(): List<MatchPreferenceResponse> {
+        return matchPreferenceRepository.findAllByActiveTrueOrderByIdAsc().map { entity ->
+            MatchPreferenceResponse(
+                id = entity.id ?: 0L,
+                code = entity.code,
+                title = entity.title,
+                description = entity.description,
+                icon = entity.icon,
+                active = entity.active
+            )
+        }
+    }
+
+    fun getUserMatchPreferences(userId: String): List<MatchPreferenceResponse> {
+        val userPreferences = userMatchPreferenceRepository.findAllByUserId(userId)
+        return userPreferences.map { userPref ->
+            val entity = userPref.preference
+            MatchPreferenceResponse(
+                id = entity.id ?: 0L,
+                code = entity.code,
+                title = entity.title,
+                description = entity.description,
+                icon = entity.icon,
+                active = entity.active
+            )
+        }
+    }
+
+    @Transactional
+    fun updateUserMatchPreferences(userId: String, preferenceIds: List<Long>): List<MatchPreferenceResponse> {
+        // Delete existing preferences
+        userMatchPreferenceRepository.deleteAllByUserId(userId)
+
+        // Add new preferences
+        val preferences = matchPreferenceRepository.findAllById(preferenceIds)
+        val userPreferences = preferences.map { preference ->
+            UserMatchPreferenceEntity(
+                userId = userId,
+                preference = preference
+            )
+        }
+        userMatchPreferenceRepository.saveAll(userPreferences)
+
+        // Return updated list
+        return getUserMatchPreferences(userId)
     }
 }

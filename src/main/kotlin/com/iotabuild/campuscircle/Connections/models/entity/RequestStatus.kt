@@ -30,6 +30,9 @@ data class ConnectionRequest(
     @Column(name = "status", nullable = false)
     var status: RequestStatus = RequestStatus.PENDING,
 
+    @Column(name = "note")
+    var note: String? = null,
+
     @Column(name = "created_at", updatable = false)
     val createdAt: Instant = Instant.now(),
 

@@ -7,7 +7,7 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 
 @RestController
-@RequestMapping("/api/media")
+@RequestMapping("/api/v1/media")
 class MediaController(private val s3Service: S3Service) {
 
     @GetMapping("/presign")

@@ -26,6 +26,17 @@ interface NotificationRepository : JpaRepository<NotificationEntity, Long> {
         receiverUid: String
     ): NotificationEntity?
 
+    fun deleteByIdAndReceiverUid(
+        id: Long,
+        receiverUid: String
+    ): Int
+
+    @Modifying
+    @Query("DELETE FROM NotificationEntity n WHERE n.entityId = :entityId")
+    fun deleteByEntityId(
+        @Param("entityId") entityId: java.util.UUID
+    ): Int
+
     @Modifying
     @Query("""
         UPDATE NotificationEntity n

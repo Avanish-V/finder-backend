@@ -15,7 +15,10 @@ class UserEntity(
     val email: String = "",
     var name: String = "",
     var image: String? = null,
+    @Column(columnDefinition = "TEXT")
     var summary: String = "",
+    @Column(columnDefinition = "TEXT")
+    var lookingFor: String = "",
     var tagline: String = "",
     var phoneNumber: String = "",
 

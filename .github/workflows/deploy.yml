@@ -82,6 +82,12 @@ jobs:
             --function-name "$LAMBDA_FUNCTION" \
             --image-uri "$ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}" \
             --publish
+          for fn in collabit-chat-ws-connect collabit-chat-ws-disconnect collabit-chat-ws-event; do
+            aws lambda update-function-code \
+              --function-name "$fn" \
+              --image-uri "$ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}" \
+              --publish || true
+          done
 
       # 11. Verify deployment
       - name: Verify Lambda

@@ -2,6 +2,7 @@ package com.iotabuild.campuscircle.Notification.event
 
 import com.iotabuild.campuscircle.Notification.entity.EntityType
 import com.iotabuild.campuscircle.Notification.entity.NotificationType
+import java.util.UUID
 
 abstract class NotificationEvent(
 
@@ -13,5 +14,5 @@ abstract class NotificationEvent(
 
     open val entityType: EntityType,
 
-    open val postId: Long
+    open val postId: UUID
 )

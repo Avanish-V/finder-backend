@@ -14,7 +14,7 @@ class AwsConfig {
     fun s3Presigner(): S3Presigner {
         val accessKey = "AKIASGI2PLFWRLQWX47N"
         val secretKey = "QHY0y7wCzBi0RlO5RTpvflLtwF0AsneMX+CxcviN"
-        val region = Region.AP_SOUTH_1  // change if your bucket is elsewhere
+        val region = Region.AP_SOUTH_1
 
         return S3Presigner.builder()
             .region(region)

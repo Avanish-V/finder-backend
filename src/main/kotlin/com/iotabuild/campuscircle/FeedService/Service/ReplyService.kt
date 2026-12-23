@@ -1,199 +1,176 @@
 package com.iotabuild.campuscircle.FeedService.Service
 
-import com.iotabuild.campuscircle.FeedService.Models.DTOs.AuthorDetails
-import com.iotabuild.campuscircle.FeedService.Models.DTOs.ReplyRequest
+import com.iotabuild.campuscircle.Common.exception.ReplyNotFoundException
+import com.iotabuild.campuscircle.Common.exception.UserNotFoundException
+import com.iotabuild.campuscircle.FeedService.Models.DTOs.CreateReplyRequest
 import com.iotabuild.campuscircle.FeedService.Models.DTOs.ReplyResponse
 import com.iotabuild.campuscircle.FeedService.Models.Entity.ReplyEntity
-import com.iotabuild.campuscircle.FeedService.Models.Entity.ReplyLikeEntity
-import com.iotabuild.campuscircle.FeedService.Models.Entity.Visibility
-import com.iotabuild.campuscircle.FeedService.Repository.LikeReplyRepository
+import com.iotabuild.campuscircle.FeedService.Repository.ReplyLikeRepository
 import com.iotabuild.campuscircle.FeedService.Repository.ReplyRepository
 import com.iotabuild.campuscircle.FeedService.Repository.PostsRepository
-import com.iotabuild.campuscircle.UserService.Models.Entity.UserEntity
+import com.iotabuild.campuscircle.FeedService.Models.mapper.ReplyMapper
+import com.iotabuild.campuscircle.FeedService.exceptions.PostNotFoundException
 import com.iotabuild.campuscircle.Notification.event.PostCommentedEvent
-import jakarta.transaction.Transactional
+import com.iotabuild.campuscircle.UserService.Repository.UserRepository
+import jakarta.ws.rs.BadRequestException
 import org.springframework.context.ApplicationEventPublisher
+import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
+import org.springframework.web.server.ResponseStatusException
+import java.util.UUID
 
 @Service
-class ReplyService (
+class ReplyService(
     private val replyRepository: ReplyRepository,
-    private val likeReplyRepository: LikeReplyRepository,
+    private val userRepository: UserRepository,
     private val postsRepository: PostsRepository,
+    private val likeRepository: ReplyLikeRepository,
+    private val mapper: ReplyMapper,
     private val publisher: ApplicationEventPublisher
-){
+) {
 
-    @Transactional
-    fun create(userEntity: UserEntity, replyRequest: ReplyRequest): ReplyResponse {
+    fun createReply(postId: UUID, currentUserId: String, request: CreateReplyRequest): ReplyResponse {
+        val post = postsRepository.findByIdAndDeletedFalse(postId)
+            ?: throw PostNotFoundException(postId.toString())
+
+        val author = userRepository.findById(currentUserId)
+            .orElseThrow { UserNotFoundException(currentUserId) }
+
+        // Validate parent reply if provided
+        val parentReply = request.parentReplyId?.let { parentId ->
+            val parent = replyRepository.findByIdAndDeletedFalse(parentId)
+                ?: throw ReplyNotFoundException(parentId)
+            if (parent.post?.id != post.id) {
+                throw BadRequestException("Parent reply does not belong to this post")
+            }
+            parent
+        }
+
+        // Validate content/image
+        if (request.content.isBlank() && request.imageUrl.isNullOrBlank()) {
+            throw BadRequestException("Reply must contain text or image")
+        }
+
+        // Resolve mentioned user
+        val mentionedUser = request.mentionedUserId?.let { uid ->
+            userRepository.findById(uid)
+                .orElseThrow { UserNotFoundException(uid) }
+        }
+
         val replyEntity = ReplyEntity(
-            postId = replyRequest.postId,
-            author = userEntity,
-            caption = replyRequest.caption,
-            mediaUrl = replyRequest.mediaUrl ?: "",
-            parentId = replyRequest.parentId,
+            post = post,
+            author = author,
+            parent = parentReply,
+            content = request.content.trim(),
+            imageUrl = request.imageUrl,
+            mentionedUser = mentionedUser
         )
-        val responseData = replyRepository.save(replyEntity)
+        val saved = replyRepository.save(replyEntity)
 
         // Increment post reply count
-        postsRepository.findById(replyRequest.postId).ifPresent { post ->
-            post.replyCount = (post.replyCount ?: 0) + 1
-            postsRepository.save(post)
+        post.replyCount = post.replyCount + 1
+        postsRepository.save(post)
 
-            if (userEntity.uid != post.author.uid) {
-                publisher.publishEvent(
-                    PostCommentedEvent(
-                        senderUid = userEntity.uid,
-                        receiverUid = post.author.uid,
-                        postId = post.postId
-                    )
-                )
-            }
+        // Publish comment notification (skip if commenting on own post)
+        if (post.author.uid != currentUserId) {
+            val receiverUid = post.author.uid
+            publisher.publishEvent(PostCommentedEvent(receiverUid, currentUserId, postId))
         }
 
-        return toReplyResponse(responseData, authorId = userEntity.uid)
+        return mapper.toResponse(saved, currentUserId, false, 0L, 0L)
     }
 
-    fun getReplies(postId: Long, currentUserId: String): List<ReplyResponse> {
+    fun getAllReplies(postId: UUID, currentUserId: String): List<ReplyResponse> {
+        postsRepository.findByIdAndDeletedFalse(postId)
+            ?: throw PostNotFoundException(postId.toString())
 
-        val replies = replyRepository.findByPostId(postId).sortedBy { it.createdAt }
-
+        val replies = replyRepository.findAllByPostIdAndParentIsNullAndDeletedFalseOrderByCreatedAtAsc(postId)
         if (replies.isEmpty()) return emptyList()
 
-        // 1. Build set of liked reply IDs for current user
-        val replyIds = replies.mapNotNull { it.replyId }
-        val likedReplyIds = likeReplyRepository
-            .findAllByUserIdAndReply_ReplyIdIn(currentUserId, replyIds)
-            .map { it.reply.replyId }
+        val replyIds = replies.mapNotNull { it.id }
+        val likedSet = likeRepository.findAllByUserUidAndReplyIdIn(currentUserId, replyIds)
+            .mapNotNull { it.reply.id }
             .toSet()
 
-        // 2. Group replies by parentId for tree building
-        val repliesByParent = replies.groupBy { it.parentId }
+        val likeCountMap = likeRepository.countLikesByReplyIds(replyIds)
+            .associate { it.getReplyId() to it.getCount() }
 
-        // 3. Recursively build reply tree
-        fun buildReplyTree(parentId: Long?): List<ReplyResponse> {
-            return repliesByParent[parentId]?.map { reply ->
-                val children = buildReplyTree(reply.replyId)
-                toReplyResponse(reply, currentUserId, likedReplyIds).copy(children = children)
-            } ?: emptyList()
-        }
+        val childCountMap = replyRepository.countChildrenByParentIds(replyIds)
+            .associate { it.getParentId() to it.getCount() }
 
-        // 4. Return top-level replies (parentId = null)
-        return buildReplyTree(null)
-    }
-
-
-    fun getChildReplies(postId: Long,parentId:Long):List<ReplyResponse>{
-       return replyRepository.findByPostIdAndParentId(postId,parentId).map { toReplyResponse(it,"", emptySet()) }
-    }
-
-    fun likeIncrement(replyId: Long){
-        replyRepository.likeIncrement(replyId)
-    }
-
-    fun likeDecrement(replyId: Long){
-        replyRepository.likeIncrement(replyId)
-    }
-
-
-//    @Transactional
-//    fun addLike(replyId: Long, userId: String): String {
-//        if (likeReplyRepository.existsByUserIdAndReply_Id(userId, replyId)) {
-//            return "User already liked this reply"
-//        }
-//
-//        val reply = likeReplyRepository.findById(replyId).orElseThrow { IllegalArgumentException("Reply not found") }
-//
-//        likeReplyRepository.save(ReplyLikeEntity(
-//            userId = userId,
-//            reply = reply
-//        ))
-//        replyRepository.likeIncrement(replyId)
-//        return "Like added successfully"
-//    }
-//
-//    @Transactional
-//    fun removeLike(replyId: Long, userId: String): String {
-//        if (!likeReplyRepository.existsByUserIdAndReply_Id(userId, replyId)) {
-//            return "User has not liked this reply"
-//        }
-//
-//        likeReplyRepository.deleteByUserIdAndReply_Id(userId, replyId)
-//        replyRepository.likeDecrement(replyId)
-//        return "Like removed successfully"
-//    }
-
-    @Transactional
-    fun toggleLike(userId: String, replyId: Long): Boolean {
-        val reply = replyRepository.findById(replyId)
-            .orElseThrow { IllegalArgumentException("Reply not found") }
-
-        val alreadyLiked = likeReplyRepository.existsByUserIdAndReply_ReplyId(userId, replyId)
-
-        return if (alreadyLiked) {
-            // Remove like
-            likeReplyRepository.deleteByUserIdAndReply_ReplyId(userId, replyId)
-            reply.likes = maxOf(reply.likes - 1, 0)
-            replyRepository.save(reply)
-            false
-        } else {
-            // Add like
-            likeReplyRepository.save(ReplyLikeEntity(userId = userId, reply = reply))
-            reply.likes += 1
-            replyRepository.save(reply)
-            true
+        return replies.map { reply ->
+            val id = requireNotNull(reply.id)
+            mapper.toResponse(
+                reply,
+                currentUserId,
+                likedSet.contains(id),
+                likeCountMap[id] ?: 0L,
+                childCountMap[id] ?: 0L
+            )
         }
     }
 
+    fun getChildReplies(parentReplyId: UUID, currentUserId: String): List<ReplyResponse> {
+        replyRepository.findByIdAndDeletedFalse(parentReplyId)
+            ?: throw ReplyNotFoundException(parentReplyId)
 
-    fun getLikes(replyId: Long): Int {
-        return likeReplyRepository.countByReply_ReplyId(replyId)
+        val replies = replyRepository.findByParentIdAndDeletedFalseOrderByCreatedAtAsc(parentReplyId)
+        if (replies.isEmpty()) return emptyList()
+
+        val replyIds = replies.mapNotNull { it.id }
+        val likedSet = likeRepository.findAllByUserUidAndReplyIdIn(currentUserId, replyIds)
+            .mapNotNull { it.reply.id }
+            .toSet()
+
+        val likeCountMap = likeRepository.countLikesByReplyIds(replyIds)
+            .associate { it.getReplyId() to it.getCount() }
+
+        val childCountMap = replyRepository.countChildrenByParentIds(replyIds)
+            .associate { it.getParentId() to it.getCount() }
+
+        return replies.map { reply ->
+            val id = requireNotNull(reply.id)
+            mapper.toResponse(
+                reply,
+                currentUserId,
+                likedSet.contains(id),
+                likeCountMap[id] ?: 0L,
+                childCountMap[id] ?: 0L
+            )
+        }
     }
 
-    @Transactional
-    fun deleteReply(replyId: Long, currentUid: String) {
-        val reply = replyRepository.findById(replyId)
-            .orElseThrow { IllegalArgumentException("Reply not found") }
-        if (reply.author.uid != currentUid) {
-            throw IllegalAccessException("You cannot delete this reply")
+    fun deleteReply(replyId: UUID, currentUserId: String) {
+        val reply = replyRepository.findByIdAndDeletedFalse(replyId)
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Reply not found")
+
+        if (reply.author.uid != currentUserId) {
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "You cannot delete this reply")
         }
 
-        // Decrement post reply count
-        postsRepository.findById(reply.postId).ifPresent { post ->
-            post.replyCount = maxOf(0, (post.replyCount ?: 0) - 1)
-            postsRepository.save(post)
-        }
-
-        likeReplyRepository.deleteByReplyReplyIdIn(listOf(replyId))
-        replyRepository.delete(reply)
+        reply.deleted = true
+        reply.deletedAt = java.time.Instant.now()
+        reply.updatedAt = java.time.Instant.now()
+        replyRepository.save(reply)
     }
 
+    fun editReply(replyId: UUID, currentUserId: String, request: String) {
+        val reply = replyRepository.findByIdAndDeletedFalse(replyId)
+            ?: throw ReplyNotFoundException(replyId)
 
-}
+        if (reply.author.uid != currentUserId) {
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "You cannot edit this reply")
+        }
 
-private fun toReplyResponse(post: ReplyEntity, authorId: String, likedReplyIds: Set<Long?> = emptySet()): ReplyResponse {
+        val trimmed = request.trim()
+        if (trimmed.isBlank()) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Reply content cannot be empty")
+        }
+        if (trimmed.length > 2000) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Reply content cannot exceed 2000 characters")
+        }
 
-    val author = post.author
-
-    val authorDetails = AuthorDetails(
-        authorId = author.uid,
-        authorName = author.name,
-        authorImage = author.image ?: "",
-        authorTagline = "",// mobile expects non-null String
-        isVerified = false,
-        isCurrentUser = if (author.uid == authorId) true else false
-    )
-
-    return ReplyResponse(
-        replyId = post.replyId?.toString() ?: "",  // mobile expects String
-        postId = post.postId.toString(),             // mobile expects String
-        author = authorDetails,
-        caption = post.caption,                         // entity field is "text"; mobile expects "caption"
-        mediaUrl = post.mediaUrl.ifEmpty { null },  // return null instead of empty string
-        parentId = post.parentId,
-        isEdited = post.updatedAt.toEpochMilli() != post.createdAt.toEpochMilli(),
-        updatedAt = post.updatedAt.toEpochMilli(),
-        createdAt = post.createdAt.toEpochMilli(),
-        likesCount = post.likes.toInt(),
-        isLiked = if (post.replyId != null) likedReplyIds.contains(post.replyId) else false
-    )
+        reply.content = trimmed
+        reply.updatedAt = java.time.Instant.now()
+    }
 }

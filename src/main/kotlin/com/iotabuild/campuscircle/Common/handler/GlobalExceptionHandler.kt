@@ -9,6 +9,21 @@ import com.iotabuild.campuscircle.Common.exception.UserNotFoundException
 import com.iotabuild.campuscircle.Common.response.ApiError
 import com.iotabuild.campuscircle.FeedService.exceptions.DuplicateLikeException
 import com.iotabuild.campuscircle.FeedService.exceptions.LikeNotFoundException
+import com.iotabuild.campuscircle.voice.common.exception.LiveKitUnavailableException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceDomainException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceHostCannotRaiseHandException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceHostPermissionRequiredException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceInvalidParticipantIdException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceInvalidStateException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceParticipantBannedException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceParticipantNotFoundException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceParticipantNotWaitingException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceRoomAccessDeniedException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceRoomAlreadyJoinedException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceRoomEndedException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceRoomFullException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceRoomNotActiveException
+import com.iotabuild.campuscircle.voice.common.exception.VoiceRoomNotFoundException
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -143,6 +158,49 @@ class GlobalExceptionHandler {
                 message = ex.message ?: "Collaboration request already exists",
                 timestamp = Instant.now()
             ))
+    }
+
+    @ExceptionHandler(VoiceDomainException::class)
+    fun handleVoiceDomainException(ex: VoiceDomainException): ResponseEntity<ApiError> {
+        val status = when (ex) {
+            is VoiceRoomNotFoundException,
+            is VoiceParticipantNotFoundException -> HttpStatus.NOT_FOUND
+
+            is VoiceRoomAccessDeniedException,
+            is VoiceParticipantBannedException,
+            is VoiceHostPermissionRequiredException,
+            is VoiceHostCannotRaiseHandException -> HttpStatus.FORBIDDEN
+
+            is VoiceRoomEndedException,
+            is VoiceRoomNotActiveException,
+            is VoiceRoomFullException,
+            is VoiceRoomAlreadyJoinedException,
+            is VoiceParticipantNotWaitingException -> HttpStatus.CONFLICT
+
+            is VoiceInvalidParticipantIdException,
+            is VoiceInvalidStateException -> HttpStatus.BAD_REQUEST
+
+            is LiveKitUnavailableException -> HttpStatus.SERVICE_UNAVAILABLE
+        }
+        return ResponseEntity.status(status).body(
+            ApiError(
+                status = status.value(),
+                error = status.reasonPhrase,
+                message = ex.message ?: status.reasonPhrase,
+                code = ex.errorCode
+            )
+        )
+    }
+
+    @ExceptionHandler(IllegalArgumentException::class)
+    fun handleIllegalArgument(ex: IllegalArgumentException): ResponseEntity<ApiError> {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
+            ApiError(
+                status = HttpStatus.BAD_REQUEST.value(),
+                error = HttpStatus.BAD_REQUEST.reasonPhrase,
+                message = ex.message ?: "Invalid request"
+            )
+        )
     }
 }
 
