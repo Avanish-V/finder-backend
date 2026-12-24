@@ -25,7 +25,10 @@ object WebSocketSpringContext {
                 setDefaultProperties(
                     mapOf(
                         "spring.flyway.enabled" to (System.getenv("SPRING_FLYWAY_ENABLED") ?: "false"),
-                        "spring.autoconfigure.exclude" to "org.springframework.cloud.function.serverless.web.ServerlessAutoConfiguration"
+                        "spring.autoconfigure.exclude" to "org.springframework.cloud.function.serverless.web.ServerlessAutoConfiguration",
+                        "spring.datasource.hikari.maximum-pool-size" to "2",
+                        "spring.datasource.hikari.minimum-idle" to "0",
+                        "spring.datasource.hikari.idle-timeout" to "30000"
                     )
                 )
             }
