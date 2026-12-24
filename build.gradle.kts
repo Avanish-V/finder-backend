@@ -42,6 +42,8 @@ dependencies {
     implementation("software.amazon.awssdk:s3")
     implementation("software.amazon.awssdk:dynamodb")
     implementation("software.amazon.awssdk:apigatewaymanagementapi")
+    implementation("software.amazon.awssdk:sqs")
+    implementation("software.amazon.awssdk:sesv2")
 
     // AWS Lambda Support
     implementation("com.amazonaws.serverless:aws-serverless-java-container-springboot3:2.1.0")

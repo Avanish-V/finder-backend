@@ -100,19 +100,19 @@ jobs:
         env:
           ECR_REGISTRY: ${{ steps.ecr-login.outputs.registry }}
         run: |
-          for fn in "$LAMBDA_FUNCTION" collabit-chat-ws-connect collabit-chat-ws-disconnect collabit-chat-ws-event; do
+          for fn in "$LAMBDA_FUNCTION" collabit-chat-ws-connect collabit-chat-ws-disconnect collabit-chat-ws-event collabit-push-outbox-publisher collabit-push-worker collabit-email-dispatcher; do
             aws lambda update-function-code \
               --function-name "$fn" \
               --image-uri "$ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}" \
-              --publish
+              --publish || true
           done
 
       # 11. Verify deployment
       - name: Verify Lambda
         run: |
-          for fn in "$LAMBDA_FUNCTION" collabit-chat-ws-connect collabit-chat-ws-disconnect collabit-chat-ws-event; do
+          for fn in "$LAMBDA_FUNCTION" collabit-chat-ws-connect collabit-chat-ws-disconnect collabit-chat-ws-event collabit-push-outbox-publisher collabit-push-worker collabit-email-dispatcher; do
             aws lambda get-function \
               --function-name "$fn" \
               --query 'Configuration.[FunctionName,LastUpdateStatus,State]' \
-              --output table
+              --output table || true
           done

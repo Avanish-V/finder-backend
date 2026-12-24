@@ -8,6 +8,7 @@ import com.iotabuild.campuscircle.ChatFeature.Repository.ChatParticipantReposito
 import com.iotabuild.campuscircle.ChatFeature.Repository.ChatRoomRepository
 import com.iotabuild.campuscircle.Notification.event.ConnectionRequestEvent
 import com.iotabuild.campuscircle.Notification.service.NotificationCommandService
+import com.iotabuild.campuscircle.notifications.email.application.service.SendSwipeMatchNoteEmailUseCase
 import com.iotabuild.campuscircle.SwipeMatch.Models.SwipeActionRequest
 import com.iotabuild.campuscircle.SwipeMatch.Models.SwipeActionResponse
 import com.iotabuild.campuscircle.SwipeMatch.Models.SwipeCardDto
@@ -40,7 +41,8 @@ class SwipeMatchService(
     private val chatParticipantRepository: ChatParticipantRepository,
     private val chatMessageRepository: ChatMessageRepository,
     private val socketSender: SocketSender,
-    private val notificationCommandService: NotificationCommandService
+    private val notificationCommandService: NotificationCommandService,
+    private val sendSwipeMatchNoteEmailUseCase: SendSwipeMatchNoteEmailUseCase? = null
 ) {
     
     private val logger = LoggerFactory.getLogger(SwipeMatchService::class.java)
@@ -207,6 +209,20 @@ class SwipeMatchService(
         } catch (e: Exception) {
             logger.error("Failed to send push notification for swipe request", e)
             // Don't fail room creation if notification fails
+        }
+
+        // Independent swipe-match note email (never blocks match creation or push)
+        if (initialMessage != null) {
+            try {
+                sendSwipeMatchNoteEmailUseCase?.enqueueForSwipeMatchNote(
+                    roomId = savedRoom.id,
+                    senderUserId = currentUserId,
+                    recipientUserId = targetUserId,
+                    noteText = note
+                )
+            } catch (e: Exception) {
+                logger.error("Failed to enqueue swipe-match note email for room ${savedRoom.id}", e)
+            }
         }
         
         // Send WebSocket event to recipient about new message
