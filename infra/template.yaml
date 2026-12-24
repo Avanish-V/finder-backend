@@ -1,0 +1,616 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Collabit Chat AWS API Gateway WebSocket + Lambda + DynamoDB connection mapping
+
+Parameters:
+  StageName:
+    Type: String
+    Default: prod
+  ImageUri:
+    Type: String
+    Description: ECR image URI built from finder-backend/Dockerfile.lambda
+  SupabaseSecretArn:
+    Type: String
+    Description: ARN of AWS Secrets Manager secret containing Supabase DB credentials (optional if injected via env)
+    Default: ""
+  SpringProfilesActive:
+    Type: String
+    Default: prod
+  SesFromAddress:
+    Type: String
+    Default: notifications@collabbit.in
+  SesSupportAddress:
+    Type: String
+    Default: campaigns@collabbit.in
+
+Conditions:
+  HasSupabaseSecret: !Not [!Equals [!Ref SupabaseSecretArn, ""]]
+
+Resources:
+  CollabitWsConnectionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: collabit-ws-connections
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: connectionId
+          AttributeType: S
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: connectedAt
+          AttributeType: N
+      KeySchema:
+        - AttributeName: connectionId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: userId-connectedAt-index
+          KeySchema:
+            - AttributeName: userId
+              KeyType: HASH
+            - AttributeName: connectedAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  CollabitChatWebSocketApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: collabit-chat-websocket
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: $request.body.action
+
+  ChatLambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: CollabitChatWebSocketPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt CollabitWsConnectionsTable.Arn
+                  - !Sub "${CollabitWsConnectionsTable.Arn}/index/userId-connectedAt-index"
+              - Effect: Allow
+                Action:
+                  - execute-api:ManageConnections
+                Resource:
+                  - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${CollabitChatWebSocketApi}/${StageName}/*"
+              - !If
+                - HasSupabaseSecret
+                - Effect: Allow
+                  Action:
+                    - secretsmanager:GetSecretValue
+                  Resource: !Ref SupabaseSecretArn
+                - !Ref AWS::NoValue
+
+  ChatConnectFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: collabit-chat-ws-connect
+      PackageType: Image
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command:
+          - com.iotabuild.campuscircle.realtime.apigateway.ChatConnectHandler::handleRequest
+      Role: !GetAtt ChatLambdaExecutionRole.Arn
+      MemorySize: 2048
+      Timeout: 29
+      Environment:
+        Variables:
+          SPRING_PROFILES_ACTIVE: !Ref SpringProfilesActive
+          SPRING_FLYWAY_ENABLED: "false"
+          WS_CONNECTIONS_TABLE: !Ref CollabitWsConnectionsTable
+          WS_CONNECTIONS_USER_INDEX: userId-connectedAt-index
+
+  ChatDisconnectFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: collabit-chat-ws-disconnect
+      PackageType: Image
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command:
+          - com.iotabuild.campuscircle.realtime.apigateway.ChatDisconnectHandler::handleRequest
+      Role: !GetAtt ChatLambdaExecutionRole.Arn
+      MemorySize: 512
+      Timeout: 10
+      Environment:
+        Variables:
+          WS_CONNECTIONS_TABLE: !Ref CollabitWsConnectionsTable
+
+  ChatEventFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: collabit-chat-ws-event
+      PackageType: Image
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command:
+          - com.iotabuild.campuscircle.realtime.apigateway.ChatEventHandler::handleRequest
+      Role: !GetAtt ChatLambdaExecutionRole.Arn
+      MemorySize: 2048
+      Timeout: 29
+      Environment:
+        Variables:
+          SPRING_PROFILES_ACTIVE: !Ref SpringProfilesActive
+          SPRING_FLYWAY_ENABLED: "false"
+          WS_CONNECTIONS_TABLE: !Ref CollabitWsConnectionsTable
+          WS_CONNECTIONS_USER_INDEX: userId-connectedAt-index
+          WS_MANAGEMENT_ENDPOINT: !Sub "https://${CollabitChatWebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
+
+  ChatConnectLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ChatConnectFunction}"
+      RetentionInDays: 14
+
+  ChatDisconnectLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ChatDisconnectFunction}"
+      RetentionInDays: 14
+
+  ChatEventLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ChatEventFunction}"
+      RetentionInDays: 14
+
+  WsAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/apigateway/${CollabitChatWebSocketApi}-${StageName}"
+      RetentionInDays: 14
+
+  ApiGatewayCloudWatchRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: apigateway.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonAPIGatewayPushToCloudWatchLogs
+
+  ApiGatewayAccount:
+    Type: AWS::ApiGateway::Account
+    Properties:
+      CloudWatchRoleArn: !GetAtt ApiGatewayCloudWatchRole.Arn
+
+  ConnectIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref CollabitChatWebSocketApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ChatConnectFunction.Arn}/invocations"
+
+  DisconnectIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref CollabitChatWebSocketApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ChatDisconnectFunction.Arn}/invocations"
+
+  EventIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref CollabitChatWebSocketApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ChatEventFunction.Arn}/invocations"
+
+  ConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CollabitChatWebSocketApi
+      RouteKey: $connect
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${ConnectIntegration}"
+
+  DisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CollabitChatWebSocketApi
+      RouteKey: $disconnect
+      Target: !Sub "integrations/${DisconnectIntegration}"
+
+  DefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CollabitChatWebSocketApi
+      RouteKey: $default
+      Target: !Sub "integrations/${EventIntegration}"
+
+  SendMessageRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CollabitChatWebSocketApi
+      RouteKey: sendMessage
+      Target: !Sub "integrations/${EventIntegration}"
+
+  TypingRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CollabitChatWebSocketApi
+      RouteKey: typing
+      Target: !Sub "integrations/${EventIntegration}"
+
+  MarkReadRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CollabitChatWebSocketApi
+      RouteKey: markRead
+      Target: !Sub "integrations/${EventIntegration}"
+
+  ConnectPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ChatConnectFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${CollabitChatWebSocketApi}/*/$connect"
+
+  DisconnectPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ChatDisconnectFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${CollabitChatWebSocketApi}/*/$disconnect"
+
+  EventDefaultPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ChatEventFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${CollabitChatWebSocketApi}/*/*"
+
+  WsDeployment:
+    Type: AWS::ApiGatewayV2::Deployment
+    DependsOn:
+      - ConnectRoute
+      - DisconnectRoute
+      - DefaultRoute
+      - SendMessageRoute
+      - TypingRoute
+      - MarkReadRoute
+    Properties:
+      ApiId: !Ref CollabitChatWebSocketApi
+
+  ProdStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: ApiGatewayAccount
+    Properties:
+      ApiId: !Ref CollabitChatWebSocketApi
+      StageName: !Ref StageName
+      DeploymentId: !Ref WsDeployment
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+      AccessLogSettings:
+        DestinationArn: !GetAtt WsAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","connectionId":"$context.connectionId","routeKey":"$context.routeKey","status":"$context.status","eventType":"$context.eventType"}'
+
+  # ============================================================================
+  # Collabit Notifications: SQS + DLQ + Push Publisher/Worker + Independent SES
+  # ============================================================================
+
+  CollabitPushNotificationDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: collabit-push-notification-dlq
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+
+  CollabitPushNotificationQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: collabit-push-notification-queue
+      SqsManagedSseEnabled: true
+      ReceiveMessageWaitTimeSeconds: 20
+      VisibilityTimeout: 180
+      MessageRetentionPeriod: 345600
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt CollabitPushNotificationDlq.Arn
+        maxReceiveCount: 5
+
+  PushOutboxPublisherRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: CollabitPushOutboxPublisherPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt CollabitPushNotificationQueue.Arn
+
+  PushWorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: CollabitPushWorkerPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                  - sqs:ChangeMessageVisibility
+                Resource: !GetAtt CollabitPushNotificationQueue.Arn
+
+  EmailDispatcherRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: CollabitEmailDispatcherPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ses:SendEmail
+                Resource:
+                  - !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/collabbit.in"
+
+  PushOutboxPublisherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: collabit-push-outbox-publisher
+      PackageType: Image
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command:
+          - com.iotabuild.campuscircle.notifications.push.infrastructure.lambda.PushOutboxPublisherHandler::handleRequest
+      Role: !GetAtt PushOutboxPublisherRole.Arn
+      MemorySize: 1024
+      Timeout: 29
+      Environment:
+        Variables:
+          SPRING_PROFILES_ACTIVE: !Ref SpringProfilesActive
+          SPRING_FLYWAY_ENABLED: "false"
+          COLLABIT_PUSH_QUEUE_URL: !Ref CollabitPushNotificationQueue
+      Events:
+        OutboxPollSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 minute)
+            Enabled: true
+
+  PushWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: collabit-push-worker
+      PackageType: Image
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command:
+          - com.iotabuild.campuscircle.notifications.push.infrastructure.lambda.PushWorkerHandler::handleRequest
+      Role: !GetAtt PushWorkerRole.Arn
+      MemorySize: 1024
+      Timeout: 29
+      Environment:
+        Variables:
+          SPRING_PROFILES_ACTIVE: !Ref SpringProfilesActive
+          SPRING_FLYWAY_ENABLED: "false"
+      Events:
+        PushQueueEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt CollabitPushNotificationQueue.Arn
+            BatchSize: 10
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+            ScalingConfig:
+              MaximumConcurrency: 5
+
+  EmailDispatcherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: collabit-email-dispatcher
+      PackageType: Image
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command:
+          - com.iotabuild.campuscircle.notifications.email.infrastructure.lambda.EmailDispatchSchedulerHandler::handleRequest
+      Role: !GetAtt EmailDispatcherRole.Arn
+      MemorySize: 1024
+      Timeout: 29
+      Environment:
+        Variables:
+          SPRING_PROFILES_ACTIVE: !Ref SpringProfilesActive
+          SPRING_FLYWAY_ENABLED: "false"
+          COLLABIT_SES_FROM_ADDRESS: !Ref SesFromAddress
+          COLLABIT_SES_SUPPORT_ADDRESS: !Ref SesSupportAddress
+      Events:
+        EmailPollSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 minute)
+            Enabled: true
+
+  PushOutboxPublisherLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${PushOutboxPublisherFunction}"
+      RetentionInDays: 14
+
+  PushWorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${PushWorkerFunction}"
+      RetentionInDays: 14
+
+  EmailDispatcherLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${EmailDispatcherFunction}"
+      RetentionInDays: 14
+
+  CollabitPushDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: collabit-push-dlq-messages
+      AlarmDescription: Alert when any failed push notification lands in collabit-push-notification-dlq
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt CollabitPushNotificationDlq.QueueName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+
+  CollabitPushWorkerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: collabit-push-worker-errors
+      AlarmDescription: Alert when collabit-push-worker Lambda experiences errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref PushWorkerFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+
+  CollabitEmailDispatcherErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: collabit-email-dispatcher-errors
+      AlarmDescription: Alert when collabit-email-dispatcher Lambda experiences errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref EmailDispatcherFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+
+  CollabitNotificationsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: Collabit-Notifications
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "Push SQS Queue & DLQ",
+                "region": "${AWS::Region}",
+                "metrics": [
+                  ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "collabit-push-notification-queue"],
+                  ["AWS/SQS", "ApproximateAgeOfOldestMessage", "QueueName", "collabit-push-notification-queue"],
+                  ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "collabit-push-notification-dlq"]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "Push Worker & Outbox Publisher Lambdas",
+                "region": "${AWS::Region}",
+                "metrics": [
+                  ["AWS/Lambda", "Invocations", "FunctionName", "collabit-push-worker"],
+                  ["AWS/Lambda", "Errors", "FunctionName", "collabit-push-worker"],
+                  ["AWS/Lambda", "Invocations", "FunctionName", "collabit-push-outbox-publisher"],
+                  ["AWS/Lambda", "Errors", "FunctionName", "collabit-push-outbox-publisher"]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 6, "width": 24, "height": 6,
+              "properties": {
+                "title": "Independent Email Dispatcher & SES",
+                "region": "${AWS::Region}",
+                "metrics": [
+                  ["AWS/Lambda", "Invocations", "FunctionName", "collabit-email-dispatcher"],
+                  ["AWS/Lambda", "Errors", "FunctionName", "collabit-email-dispatcher"],
+                  ["AWS/SES", "Send"],
+                  ["AWS/SES", "Bounce"],
+                  ["AWS/SES", "Complaint"]
+                ]
+              }
+            }
+          ]
+        }
+
+Outputs:
+  WebSocketEndpoint:
+    Description: Production WebSocket URL for Android CHAT_WS_BASE_URL
+    Value: !Sub "wss://${CollabitChatWebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
+  ManagementEndpoint:
+    Description: API Gateway Management API endpoint
+    Value: !Sub "https://${CollabitChatWebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
+  ConnectionsTableName:
+    Value: !Ref CollabitWsConnectionsTable
+  PushQueueUrl:
+    Description: Collabit Push Notification SQS Queue URL
+    Value: !Ref CollabitPushNotificationQueue
+  PushDlqUrl:
+    Description: Collabit Push Notification SQS DLQ URL
+    Value: !Ref CollabitPushNotificationDlq

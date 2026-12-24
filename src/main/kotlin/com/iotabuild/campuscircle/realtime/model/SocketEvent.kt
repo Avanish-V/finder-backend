@@ -19,7 +19,9 @@ data class SocketEvent(
         JsonSubTypes.Type(value = TypingPayload::class, name = "USER_TYPING"),
         JsonSubTypes.Type(value = NotificationPayload::class, name = "NOTIFICATION_CREATED"),
         JsonSubTypes.Type(value = EmptyPayload::class, name = "PING"),
-        JsonSubTypes.Type(value = EmptyPayload::class, name = "PONG")
+        JsonSubTypes.Type(value = EmptyPayload::class, name = "PONG"),
+        JsonSubTypes.Type(value = MessagesReadPayload::class, name = "MESSAGES_READ"),
+        JsonSubTypes.Type(value = MessagesReadPayload::class, name = "MESSAGE_READ")
     )
     val payload: SocketPayload
 )

@@ -8,24 +8,15 @@ import java.util.UUID
 
 interface ReplyLikeRepository : JpaRepository<ReplyLikeEntity, UUID> {
 
-    fun existsByUserUidAndReplyId(
-        userUid: String,
-        replyId: UUID
-    ): Boolean
+    fun existsByUserUidAndReplyId(userUid: String, replyId: UUID): Boolean
 
-    fun deleteByUserUidAndReplyId(
-        userUid: String,
-        replyId: UUID
-    ): Long
+    fun deleteByUserUidAndReplyId(userUid: String, replyId: UUID): Long
 
-    fun findAllByUserUidAndReplyIdIn(
-        userUid: String,
-        replyIds: List<UUID>
-    ): List<ReplyLikeEntity>
+    fun findAllByUserUidAndReplyIdIn(userUid: String, replyIds: List<UUID>): List<ReplyLikeEntity>
 
     @Query(
         """
-        SELECT 
+        SELECT
             rl.reply.id AS replyId,
             COUNT(rl.id) AS count
         FROM ReplyLikeEntity rl
@@ -33,11 +24,10 @@ interface ReplyLikeRepository : JpaRepository<ReplyLikeEntity, UUID> {
         GROUP BY rl.reply.id
         """
     )
-    fun countLikesByReplyIds(
-        @Param("replyIds") replyIds: List<UUID>
-    ): List<ReplyLikeCountProjection>
+    fun countLikesByReplyIds(@Param("replyIds") replyIds: List<UUID>): List<ReplyLikeCountProjection>
 }
+
 interface ReplyLikeCountProjection {
-    val replyId: UUID
-    val count: Long
+    fun getReplyId(): UUID
+    fun getCount(): Long
 }

@@ -1,6 +1,5 @@
 package com.iotabuild.campuscircle.UserSearch.Service
 
-import com.iotabuild.campuscircle.FeedService.Models.DTOs.PostResponse
 import com.iotabuild.campuscircle.FeedService.Service.PostService
 import com.iotabuild.campuscircle.UserSearch.Repository.PostSearchRepository
 import com.iotabuild.campuscircle.UserSearch.Repository.UserSearchRepository
@@ -14,12 +13,10 @@ class SearchService(
     private val searchRepository: UserSearchRepository,
     private val postSearchRepository: PostSearchRepository,
     private val postService: PostService
-){
-
-
-    fun searchUserByName(query: String,page: Int,size: Int): Page<SearchResponse>{
+) {
+    fun searchUserByName(query: String, page: Int, size: Int): Page<SearchResponse> {
         val pageable = PageRequest.of(page, size)
-        val result =  searchRepository.searchUsers(query = query, pageable = pageable)
+        val result = searchRepository.searchUsers(query = query, pageable = pageable)
         return result.map {
             SearchResponse(
                 uid = it.uid,
@@ -30,16 +27,4 @@ class SearchService(
             )
         }
     }
-
-    fun postSearch(query: String,page: Int,size: Int): Page<PostResponse>{
-
-        val pageable = PageRequest.of(page,size)
-
-        val result = postSearchRepository.searchPostsWithMedia(query, pageable)
-
-        return result.map { postService.toResponse(post = it, userId = "") }
-
-    }
-
-
 }

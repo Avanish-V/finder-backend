@@ -1,174 +1,313 @@
 package com.iotabuild.campuscircle.FeedService.Service
 
-import com.iotabuild.campuscircle.FeedService.Models.DTOs.AuthorDetails
-import com.iotabuild.campuscircle.FeedService.Models.DTOs.PostFilterType
-import com.iotabuild.campuscircle.FeedService.Models.DTOs.PostResponse
-import com.iotabuild.campuscircle.FeedService.Models.Entity.*
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+
+import com.iotabuild.campuscircle.Common.exception.UserNotFoundException
+import com.iotabuild.campuscircle.FeedService.Models.DTOs.AuthorDetails
+import com.iotabuild.campuscircle.FeedService.Models.Entity.FeedMediaEntity
+import com.iotabuild.campuscircle.FeedService.Models.Entity.MediaType
+import com.iotabuild.campuscircle.FeedService.Models.Entity.PostType
+import com.iotabuild.campuscircle.FeedService.Models.Entity.PostsEntity
+import com.iotabuild.campuscircle.FeedService.Models.mapper.PostMapper
 import com.iotabuild.campuscircle.FeedService.Repository.MediaPostRepository
-import com.iotabuild.campuscircle.FeedService.Repository.PollPostRepository
-import com.iotabuild.campuscircle.FeedService.Repository.PollOptionRepository
-import com.iotabuild.campuscircle.FeedService.Repository.PollVoteRepository
 import com.iotabuild.campuscircle.FeedService.Repository.PostLikeRepository
 import com.iotabuild.campuscircle.FeedService.Repository.PostsRepository
-import com.iotabuild.campuscircle.FeedService.Repository.TextPostRepository
-import com.iotabuild.campuscircle.FeedService.Repository.ReplyRepository
-import com.iotabuild.campuscircle.FeedService.Repository.LikeReplyRepository
-import com.iotabuild.campuscircle.Notification.event.PostLikedEvent
-import org.springframework.web.server.ResponseStatusException
-import org.springframework.http.HttpStatus
+import com.iotabuild.campuscircle.FeedService.exceptions.PostNotFoundException
 import com.iotabuild.campuscircle.UserService.Models.Entity.UserEntity
 import com.iotabuild.campuscircle.UserService.Repository.UserRepository
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
+import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import java.sql.Timestamp
-import java.time.LocalDateTime
-import java.time.ZoneOffset
+import org.springframework.web.server.ResponseStatusException
+import java.time.Instant
+import java.util.UUID
+
+enum class AttachmentType {
+    IMAGE,
+    VIDEO,
+    DOCUMENT,
+    POLL,
+    TEAM_FORMATION
+}
+
+@JsonTypeInfo(
+    use = JsonTypeInfo.Id.NAME,
+    include = JsonTypeInfo.As.PROPERTY,
+    property = "type",
+    visible = true
+)
+@JsonSubTypes(
+    JsonSubTypes.Type(value = ImageAttachmentDto::class, name = "IMAGE"),
+    JsonSubTypes.Type(value = VideoAttachmentDto::class, name = "VIDEO"),
+    JsonSubTypes.Type(value = DocumentAttachmentDto::class, name = "DOCUMENT"),
+    JsonSubTypes.Type(value = PollAttachmentDto::class, name = "POLL"),
+    JsonSubTypes.Type(value = TeamFormationAttachmentDto::class, name = "TEAM_FORMATION")
+)
+interface AttachmentDto
+
+data class ImageAttachmentDto(
+    val type: AttachmentType = AttachmentType.IMAGE,
+    val images: List<String> = emptyList(),
+    val widths: List<Int>? = null,
+    val heights: List<Int>? = null,
+    val aspectRatios: List<Float>? = null
+) : AttachmentDto
+
+data class VideoAttachmentDto(
+    val type: AttachmentType = AttachmentType.VIDEO,
+    val videoUrl: String = "",
+    val thumbnailUrl: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val aspectRatio: Float? = null
+) : AttachmentDto
+
+data class DocumentAttachmentDto(
+    val type: AttachmentType = AttachmentType.DOCUMENT,
+    val url: String = "",
+    val name: String = "",
+    val thumbnailUrl: String? = null,
+    val size: Long = 0L
+) : AttachmentDto
+
+data class PollAttachmentDto(
+    val type: AttachmentType = AttachmentType.POLL,
+    val options: List<String> = emptyList()
+) : AttachmentDto
+
+data class TeamFormationAttachmentDto(
+    val type: AttachmentType = AttachmentType.TEAM_FORMATION,
+    val teamType: String = "",
+    val requiredSkills: List<String> = emptyList()
+) : AttachmentDto
+
+data class MediaPost(
+    val mediaUrl: String = "",
+    val mediaType: MediaType = MediaType.IMAGE,
+    val position: Int = 0,
+    val thumbnailUrl: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val aspectRatio: Float? = null,
+    val fileName: String? = null,
+    val fileSize: Long? = null
+)
+
+data class CreatePostRequest(
+    val caption: String? = null,
+    val attachment: AttachmentDto? = null
+)
+
+data class PostRes(
+    val postId: String,
+    val caption: String,
+    val attachment: AttachmentDto?,
+    val author: AuthorDetails,
+    val createdAt: Instant,
+    val updatedAt: Instant,
+    val likesCount: Int,
+    val commentCount: Int,
+    val isLiked: Boolean
+)
 
 @Service
-class PostService(
+open class PostService(
     private val postsRepository: PostsRepository,
-    private val userRepository: UserRepository,
-    private val textRepo: TextPostRepository,
-    private val mediaRepo: MediaPostRepository,
-    private val pollRepo: PollPostRepository,
-    private val pollOptionRepo: PollOptionRepository,
-    private val pollVoteRepo: PollVoteRepository,
+    private val mediaPostRepository: MediaPostRepository,
     private val postLikeRepository: PostLikeRepository,
-    private val replyRepository: ReplyRepository,
-    private val likeReplyRepository: LikeReplyRepository,
-
+    private val userRepository: UserRepository,
+    private val mapper: PostMapper,
     private val publisher: ApplicationEventPublisher
 ) {
-
     @Transactional
-    fun createPost(author: UserEntity, request: CreatePostRequest, userId: String): PostRes {
-
+    open fun createPost(currentUserId: String, request: CreatePostRequest): PostRes {
+        val author = userRepository.findById(currentUserId).orElseThrow {
+            UserNotFoundException("User not found with id: $currentUserId")
+        }
         val postType = when (request.attachment) {
-            is ImageAttachmentDto -> PostType.MEDIA
+            is ImageAttachmentDto -> PostType.IMAGE
+            is VideoAttachmentDto -> PostType.VIDEO
+            is DocumentAttachmentDto -> PostType.DOCUMENT
             else -> PostType.TEXT
         }
 
-        val basePost = postsRepository.save(
-            PostsEntity(
-                postId = 0,
-                author = author,
-                postType = postType,
-                caption = request.caption
-            )
+        val post = PostsEntity(
+            author = author,
+            caption = request.caption?.trim().orEmpty(),
+            postType = postType
         )
+        val savedPost = postsRepository.save(post)
 
-        when (val att = request.attachment) {
-            is ImageAttachmentDto -> {
-                val mediaList = att.images.map {
-                    MediaPostEntity(
-                        post = basePost,
-                        mediaUrl = it,
-                        mediaType = MediaType.IMAGE
-                    )
-                }
-                basePost.mediaList.addAll(mediaList)
-                postsRepository.save(basePost)
-            }
-            null -> {
-                // Nothing extra for TEXT post
-            }
-        }
-
-        return toPostRes(basePost, userId)
-    }
-
-    fun getAllPosts(
-        currentUserId: String,
-        page: Int,
-        size: Int
-    ): Page<PostRes> {
-
-        val pageable = PageRequest.of(page, size, Sort.by("created_at").descending())
-        val result = postsRepository.findPostsWithLikeStatus(PostFilterType.ALL, "", currentUserId,pageable)
-        return result.map { row ->
-            mapRowToPostRes(currentUserId, row)
-        }
-    }
-
-    fun getUserPosts(
-        userId: String,
-        currentUserId: String,
-        page: Int,
-        size: Int
-    ): Page<PostRes> {
-
-        val pageable = PageRequest.of(page, size, Sort.by("created_at").descending())
-        val result = postsRepository.findPostsWithLikeStatus(PostFilterType.AUTHOR_ID, userId, currentUserId,pageable)
-        return result.map { row -> mapRowToPostRes(currentUserId, row) }
-    }
-
-
-    fun getSinglePost(
-        postId: Long,
-        currentUserId: String
-    ): PostRes {
-        val row = postsRepository.findPostByIdWithLikeStatus(postId, currentUserId) ?: throw RuntimeException("Post not found")
-        return mapRowToPostRes(currentUserId, row)
-    }
-
-    private fun formatTimestamp(value: Any?): String {
-        if (value == null) return ""
-        return when (value) {
-            is Timestamp -> value.time.toString()
-            is LocalDateTime -> value.toInstant(java.time.ZoneOffset.UTC).toEpochMilli().toString()
-            is java.time.Instant -> value.toEpochMilli().toString()
-            is Number -> value.toLong().toString()
-            else -> value.toString()
-        }
-    }
-
-    private fun mapRowToPostRes(currentUserId: String, row: Map<String, Any>): PostRes {
-        val postId = (row["post_id"] as Number).toLong()
-        val authorIdStr = row["author_id"] as? String ?: ""
-        val isCurrentUser = currentUserId == authorIdStr
-
-        val authorDetails = getAuthorDetails(currentUserId, authorIdStr,) ?: AuthorDetails(
-            authorId = authorIdStr,
-            authorName = "Anonymous",
-            isVerified = false,
-            isCurrentUser = isCurrentUser
-        )
-
-        val postType = PostType.valueOf(row["post_type"] as String)
-        val attachment = when (postType) {
-            PostType.MEDIA -> {
-                ImageAttachmentDto(
-                    type = AttachmentType.IMAGE,
-                    images = getMediaIfExists(postId).map { it.mediaUrl }
+        val mediaEntities: List<FeedMediaEntity> = when (val att = request.attachment) {
+            is ImageAttachmentDto -> att.images.mapIndexed { index, imageUrl ->
+                FeedMediaEntity(
+                    post = savedPost,
+                    mediaUrl = imageUrl,
+                    mediaType = MediaType.IMAGE,
+                    position = index,
+                    width = att.widths?.getOrNull(index),
+                    height = att.heights?.getOrNull(index),
+                    aspectRatio = att.aspectRatios?.getOrNull(index)
                 )
             }
-            else -> null
+            is VideoAttachmentDto -> listOf(
+                FeedMediaEntity(
+                    post = savedPost,
+                    mediaUrl = att.videoUrl,
+                    thumbnailUrl = att.thumbnailUrl,
+                    mediaType = MediaType.VIDEO,
+                    position = 0,
+                    width = att.width,
+                    height = att.height,
+                    aspectRatio = att.aspectRatio
+                )
+            )
+            is DocumentAttachmentDto -> listOf(
+                FeedMediaEntity(
+                    post = savedPost,
+                    mediaUrl = att.url,
+                    thumbnailUrl = att.thumbnailUrl,
+                    mediaType = MediaType.DOCUMENT,
+                    position = 0,
+                    fileName = att.name,
+                    fileSize = att.size
+                )
+            )
+            else -> emptyList()
         }
 
-        val likesCount = (row["like_count"] as? Number)?.toInt() ?: 0
-        val commentCount = (row["reply_count"] as? Number)?.toInt() ?: 0
-        val isLiked = row["is_liked"] as? Boolean ?: false
+        if (mediaEntities.isNotEmpty()) {
+            mediaPostRepository.saveAll(mediaEntities)
+        }
 
-        return PostRes(
-            postId = postId.toString(),
-            caption = row["caption"] as? String ?: "",
-            attachment = attachment,
-            author = authorDetails,
-            createdAt = formatTimestamp(row["created_at"]),
-            updatedAt = formatTimestamp(row["updated_at"]),
-            likesCount = likesCount,
-            commentCount = commentCount,
-            isLiked = isLiked
-        )
+        val authorDetails = mapToAuthorDetails(author, currentUserId)
+        val media = mediaEntities.map {
+            MediaPost(
+                mediaUrl = it.mediaUrl,
+                mediaType = it.mediaType,
+                position = it.position,
+                thumbnailUrl = it.thumbnailUrl,
+                width = it.width,
+                height = it.height,
+                aspectRatio = it.aspectRatio,
+                fileName = it.fileName,
+                fileSize = it.fileSize
+            )
+        }
+
+        return mapper.toResponse(savedPost, authorDetails, media, false)
     }
 
-    fun mapToAuthorDetails(author: UserEntity, currentUserId: String): AuthorDetails {
+    @Transactional(readOnly = true)
+    open fun getFeed(currentUserId: String, page: Int, size: Int): Page<PostRes> {
+        val pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"))
+        val posts = postsRepository.findAllByDeletedFalse(pageable)
+        val postIds = posts.content.mapNotNull { it.id }
+        val mediaByPost = mediaPostRepository.findAllByPostIdIn(postIds).groupBy { it.post?.id }
+
+        return posts.map { post ->
+            val postId = post.id ?: throw IllegalArgumentException("Post ID cannot be null")
+            val isLiked = postLikeRepository.existsByPostIdAndUserUid(postId, currentUserId)
+            val postMedia = mediaByPost[postId]?.sortedBy { it.position }?.map {
+                MediaPost(
+                    mediaUrl = it.mediaUrl,
+                    mediaType = it.mediaType,
+                    position = it.position,
+                    thumbnailUrl = it.thumbnailUrl,
+                    width = it.width,
+                    height = it.height,
+                    aspectRatio = it.aspectRatio,
+                    fileName = it.fileName,
+                    fileSize = it.fileSize
+                )
+            } ?: emptyList()
+            val authorDetails = mapToAuthorDetails(post.author, currentUserId)
+            mapper.toResponse(post, authorDetails, postMedia, isLiked)
+        }
+    }
+
+    @Transactional(readOnly = true)
+    open fun getUserPosts(userId: String, currentUserId: String, page: Int, size: Int): Page<PostRes> {
+        val pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"))
+        val posts = postsRepository.findByAuthorUidAndDeletedFalseOrderByCreatedAtDesc(userId, pageable)
+        val postIds = posts.content.mapNotNull { it.id }
+        val mediaByPost = mediaPostRepository.findAllByPostIdIn(postIds).groupBy { it.post?.id }
+        val likedPostEntities = postLikeRepository.findAllByUserUidAndPostIdIn(currentUserId, postIds)
+        val likedPostIdSet = likedPostEntities.mapNotNull { it.post?.id }.toSet()
+
+        return posts.map { post ->
+            val postId = post.id ?: throw IllegalArgumentException("Post ID cannot be null")
+            val isLiked = likedPostIdSet.contains(postId)
+            val postMedia = mediaByPost[postId]?.sortedBy { it.position }?.map {
+                MediaPost(
+                    mediaUrl = it.mediaUrl,
+                    mediaType = it.mediaType,
+                    position = it.position,
+                    thumbnailUrl = it.thumbnailUrl,
+                    width = it.width,
+                    height = it.height,
+                    aspectRatio = it.aspectRatio,
+                    fileName = it.fileName,
+                    fileSize = it.fileSize
+                )
+            } ?: emptyList()
+            val authorDetails = mapToAuthorDetails(post.author, currentUserId)
+            mapper.toResponse(post, authorDetails, postMedia, isLiked)
+        }
+    }
+
+    @Transactional(readOnly = true)
+    open fun getSinglePost(postId: UUID, currentUserId: String): PostRes {
+        val post = postsRepository.findByIdAndDeletedFalse(postId)
+            ?: throw PostNotFoundException(postId.toString())
+        val media = mediaPostRepository.findAllByPostIdOrderByPositionAsc(postId).map {
+            MediaPost(
+                mediaUrl = it.mediaUrl,
+                mediaType = it.mediaType,
+                position = it.position,
+                thumbnailUrl = it.thumbnailUrl,
+                width = it.width,
+                height = it.height,
+                aspectRatio = it.aspectRatio,
+                fileName = it.fileName,
+                fileSize = it.fileSize
+            )
+        }
+        val isLiked = postLikeRepository.existsByPostIdAndUserUid(postId, currentUserId)
+        val authorDetails = mapToAuthorDetails(post.author, currentUserId)
+        return mapper.toResponse(post, authorDetails, media, isLiked)
+    }
+
+    @Transactional
+    open fun deletePost(postId: UUID, currentUid: String) {
+        val post = postsRepository.findByIdAndDeletedFalse(postId)
+            ?: throw PostNotFoundException(postId.toString())
+        if (post.author.uid != currentUid) {
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "You cannot delete this post")
+        }
+        post.deleted = true
+    }
+
+    @Transactional
+    open fun editTextPost(postId: UUID, currentUid: String, content: String): PostsEntity {
+        val post = postsRepository.findByIdAndDeletedFalse(postId)
+            ?: throw PostNotFoundException(postId.toString())
+        if (post.author.uid != currentUid) {
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "You cannot edit this post")
+        }
+        if (post.postType != PostType.TEXT && post.postType != PostType.IMAGE && post.postType != PostType.VIDEO && post.postType != PostType.DOCUMENT) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Only text and media posts can be edited")
+        }
+        post.caption = content.trim()
+        return post
+    }
+
+    open fun mapToAuthorDetails(author: UserEntity, currentUserId: String): AuthorDetails {
         val isCurrentUser = author.uid == currentUserId
         return AuthorDetails(
             authorId = author.uid,
@@ -179,242 +318,4 @@ class PostService(
             isCurrentUser = isCurrentUser
         )
     }
-
-    fun getAuthorDetails(currentUserId: String, authorId: Any?): AuthorDetails? {
-        val authorIdStr = authorId as? String ?: return null
-        val user =  userRepository.findById(authorIdStr)
-
-
-        val author = user.map {
-            mapToAuthorDetails(it, currentUserId)
-        }
-
-        return author.orElse(null)
-    }
-
-    private fun getTextContent(postId: Long): String? {
-        val data = textRepo.findById(postId)
-        return data.map { it.text }.orElse(null)
-    }
-
-    fun getPollIfExists(postId: Long, currentUserId: String? = null): Poll? {
-        val pollOpt = pollRepo.findById(postId)
-        if (pollOpt.isEmpty) return null
-        val poll = pollOpt.get()
-        
-        val userVote = currentUserId?.let { pollVoteRepo.findByPollPostIdAndUserUid(postId, it) }
-        
-        return Poll(
-            question = poll.question,
-            options = poll.options.map { it.optionText },
-            pollOptions = poll.options.map { option ->
-                PollOptionDTO(
-                    optionId = option.id,
-                    text = option.optionText,
-                    voteCount = option.votes.size.toLong()
-                )
-            },
-            totalVotes = poll.options.sumOf { it.votes.size }.toLong(),
-            hasVoted = userVote != null,
-            selectedOptionId = userVote?.option?.id
-        )
-    }
-
-    fun getMediaIfExists(postId: Long): List<MediaPost> {
-        val mediaList = mediaRepo.findAllByPostPostId(postId) // see note below
-        if (mediaList.isEmpty()) return emptyList()
-        return mediaList.map {
-            MediaPost(
-                mediaUrl = it.mediaUrl,
-                mediaType = it.mediaType
-            )
-        }
-    }
-
-
-
-    @Transactional
-    fun editTextPost(postId: Long, author: String?, request: String): PostsEntity {
-        val post = postsRepository.findById(postId)
-            .orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND, "Post not found") }
-
-        // ✅ Ensure ownership
-        if (post.author.uid != author) {
-            throw ResponseStatusException(HttpStatus.FORBIDDEN, "You cannot edit this post")
-        }
-
-        // ✅ Ensure it's not a poll post
-        if (post.postType != PostType.TEXT && post.postType != PostType.MEDIA) {
-            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Only text and media posts can be edited")
-        }
-
-
-        // ✅ Update content
-        post.caption = request
-        post.updatedAt = LocalDateTime.now()
-
-        return postsRepository.save(post)
-
-    }
-
-
-    @Transactional
-    fun deletePost(postId: Long, currentUid: String) {
-        val post = postsRepository.findById(postId)
-            .orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND, "Post not found") }
-
-        // Only allow author to delete
-        if (post.author.uid != currentUid) {
-            throw ResponseStatusException(HttpStatus.FORBIDDEN, "You cannot delete this post")
-        }
-
-        // 1. Delete reply likes and replies associated with this post
-        val replies = replyRepository.findByPostId(postId)
-        if (replies.isNotEmpty()) {
-            val replyIds = replies.mapNotNull { it.replyId }
-            if (replyIds.isNotEmpty()) {
-                likeReplyRepository.deleteByReplyReplyIdIn(replyIds)
-            }
-            replyRepository.deleteAll(replies)
-        }
-
-        // 2. Delete poll posts, options, votes
-        val poll = pollRepo.findById(postId)
-        if (poll.isPresent) {
-            pollRepo.delete(poll.get())
-        }
-
-        // 3. Delete text posts
-        val textPost = textRepo.findById(postId)
-        if (textPost.isPresent) {
-            textRepo.delete(textPost.get())
-        }
-
-        // 4. Delete the post itself
-        postsRepository.delete(post)
-    }
-
-    @Transactional
-    fun voteOnPoll(postId: Long, optionId: Long, userId: String): Poll {
-        val user = userRepository.findById(userId).orElseThrow { RuntimeException("User not found") }
-        val poll = pollRepo.findById(postId).orElseThrow { RuntimeException("Poll not found") }
-        
-        // Check if already voted
-        val existingVote = pollVoteRepo.findByPollPostIdAndUserUid(postId, userId)
-        if (existingVote != null) {
-            throw RuntimeException("You have already voted on this poll")
-        }
-        
-        val option = poll.options.find { it.id == optionId } ?: throw RuntimeException("Option not found")
-        
-        pollVoteRepo.save(PollVoteEntity(poll = poll, option = option, user = user))
-        
-        return getPollIfExists(postId, userId)!!
-    }
-
-    fun toResponse(post: PostsEntity, userId: String): PostResponse {
-        val author = post.author
-        val authorDetails = mapToAuthorDetails(author, userId)
-
-        return PostResponse(
-            postId = post.postId,
-            authorDetails = authorDetails,
-            text = post.caption,
-            createdAt = post.createdAt.toInstant(ZoneOffset.UTC).toEpochMilli(),
-            postType = post.postType,
-            mediaPost = post.mediaList.map { MediaPost(mediaUrl = it.mediaUrl, mediaType = it.mediaType) },
-            likes = post.likeCount ?: 0,
-            comments = post.replyCount ?: 0,
-            poll = getPollIfExists(post.postId, userId)
-        )
-    }
-
-    fun toPostRes(post: PostsEntity, userId: String): PostRes {
-        val author = post.author
-        val authorDetails = mapToAuthorDetails(author, userId)
-
-        val attachment = when (post.postType) {
-            PostType.MEDIA -> {
-                ImageAttachmentDto(
-                    type = AttachmentType.IMAGE,
-                    images = post.mediaList.map { it.mediaUrl }
-                )
-            }
-            else -> null
-        }
-
-        return PostRes(
-            postId = post.postId.toString(),
-            caption = post.caption ?: "",
-            attachment = attachment,
-            author = authorDetails,
-            createdAt = post.createdAt.toInstant(ZoneOffset.UTC).toEpochMilli().toString(),
-            updatedAt = post.updatedAt.toInstant(ZoneOffset.UTC).toEpochMilli().toString(),
-            likesCount = post.likeCount?.toInt() ?: 0,
-            commentCount = post.replyCount?.toInt() ?: 0,
-            isLiked = false
-        )
-    }
-
 }
-
-
-
-
-enum class AttachmentType {
-    IMAGE, VIDEO, POLL
-}
-
-@JsonTypeInfo(
-    use = JsonTypeInfo.Id.NAME,
-    include = JsonTypeInfo.As.PROPERTY,
-    property = "type",
-    visible = true
-)
-@JsonSubTypes(
-    JsonSubTypes.Type(value = ImageAttachmentDto::class, name = "IMAGE")
-)
-interface AttachmentDto
-
-data class ImageAttachmentDto(
-    val type: AttachmentType = AttachmentType.IMAGE,
-    val images: List<String>
-) : AttachmentDto
-
-data class CreatePostRequest(
-    val caption: String,
-    val attachment: AttachmentDto? = null,
-    val visibility: Visibility? = Visibility.USER
-)
-
-data class PostRes(
-    val postId: String,
-    val caption: String,
-    val attachment: AttachmentDto? = null,
-    val author: AuthorDetails,
-    val createdAt: String,
-    val updatedAt: String,
-    val likesCount: Int = 0,
-    val commentCount: Int = 0,
-    val isLiked: Boolean = false
-)
-
-data class Poll(
-    val question: String? = null,
-    val options: List<String>? = null,
-    val pollOptions: List<PollOptionDTO> = emptyList(),
-    val totalVotes: Long = 0,
-    val hasVoted: Boolean = false,
-    val selectedOptionId: Long? = null
-)
-
-data class PollOptionDTO(
-    val optionId: Long,
-    val text: String,
-    val voteCount: Long
-)
-
-data class MediaPost(
-    val mediaUrl: String = "",
-    val mediaType: MediaType? = null,
-)

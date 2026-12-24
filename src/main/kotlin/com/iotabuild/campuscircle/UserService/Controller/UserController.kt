@@ -11,7 +11,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.*
 
 @RestController
-@RequestMapping("/users")
+@RequestMapping("api/v1/users")
 class UserController(
     private val userService: com.iotabuild.campuscircle.UserService.Service.UserService,
     private val userQueryService: UserQueryService
@@ -47,13 +47,26 @@ class UserController(
         return ResponseEntity.ok(profile)
     }
 
+    @PatchMapping("/me/looking-for")
+    fun updateLookingFor(
+        request: HttpServletRequest,
+        @RequestBody body: String
+    ): ResponseEntity<UserProfileResponse> {
+        val token = request.getAttribute("firebaseUser") as FirebaseToken
+        val user = userService.updateLookingFor(token, body)
+        val profile = userService.getUserById(user.uid, user.uid)
+        return ResponseEntity.ok(profile)
+    }
+
+
+
     @PatchMapping("/me/campus")
     fun updateCampus(
         request: HttpServletRequest,
         @RequestBody body: Education
     ): ResponseEntity<UserProfileResponse> {
         val token = request.getAttribute("firebaseUser") as FirebaseToken
-        val campus = userService.updateCampus(token, body)
+        userService.updateCampus(token, body)
         val profile = userService.getUserById(token.uid, token.uid)
         return ResponseEntity.ok(profile)
     }
@@ -63,7 +76,9 @@ class UserController(
         request: HttpServletRequest,
         @RequestBody body: List<SkillDto>
     ): ResponseEntity<Any> {
-        return ResponseEntity.badRequest().body(mapOf("error" to "Skills can only be updated/verified via GitHub profile analysis for skill fairness."))
+        val token = request.getAttribute("firebaseUser") as FirebaseToken
+        val result = userService.updateSkills(token,body)
+        return ResponseEntity.ok(result)
     }
 
     @PostMapping("/me/github")
@@ -108,6 +123,32 @@ class UserController(
     ) {
 
         userService.updateFcmToken(uid, request)
+    }
+
+    // Match Preferences Endpoints
+    @GetMapping("/match-preferences")
+    fun getMatchPreferences(): ResponseEntity<List<MatchPreferenceResponse>> {
+        val preferences = userService.getAllMatchPreferences()
+        return ResponseEntity.ok(preferences)
+    }
+
+    @GetMapping("/me/match-preferences")
+    fun getUserMatchPreferences(
+        request: HttpServletRequest
+    ): ResponseEntity<List<MatchPreferenceResponse>> {
+        val token = request.getAttribute("firebaseUser") as FirebaseToken
+        val preferences = userService.getUserMatchPreferences(token.uid)
+        return ResponseEntity.ok(preferences)
+    }
+
+    @PutMapping("/me/match-preferences")
+    fun updateUserMatchPreferences(
+        request: HttpServletRequest,
+        @RequestBody body: SaveUserMatchPreferencesRequest
+    ): ResponseEntity<List<MatchPreferenceResponse>> {
+        val token = request.getAttribute("firebaseUser") as FirebaseToken
+        val preferences = userService.updateUserMatchPreferences(token.uid, body.preferenceIds)
+        return ResponseEntity.ok(preferences)
     }
 }
 

@@ -8,6 +8,8 @@ data class AuraTransactionResponse(
     val userId: String,
     val amount: Int,
     val type: AuraTransactionType,
-    val referenceId: String?,
+    val sourceType: String?,
+    val sourceId: String?,
+    val description: String?,
     val createdAt: Instant
 )

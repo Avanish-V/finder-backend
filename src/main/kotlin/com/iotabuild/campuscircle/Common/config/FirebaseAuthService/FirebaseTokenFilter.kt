@@ -67,6 +67,9 @@ class FirebaseTokenFilter(
         val path = resolvePath(request)
 
         return path == "/ping" ||
+                path == "/error" ||
+                path == "/api/v1/webhooks/livekit" ||
+                path == "/api/v1/voice/reconcile" ||
                 path.startsWith("/test/") ||
                 path.startsWith("/api/v1/users/view/") ||
                 path.startsWith("/api/v1/users/match-preferences") ||

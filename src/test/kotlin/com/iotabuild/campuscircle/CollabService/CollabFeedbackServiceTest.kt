@@ -22,7 +22,6 @@ import java.util.UUID
 class CollabFeedbackServiceTest {
 
     private lateinit var feedbackRepository: CollabFeedbackRepository
-    private lateinit var feedbackLikeRepository: CollabFeedbackLikeRepository
     private lateinit var collabRepository: CollabRepository
     private lateinit var userRepository: UserRepository
     private lateinit var publisher: ApplicationEventPublisher
@@ -40,14 +39,12 @@ class CollabFeedbackServiceTest {
     @BeforeEach
     fun setUp() {
         feedbackRepository = mock(CollabFeedbackRepository::class.java)
-        feedbackLikeRepository = mock(CollabFeedbackLikeRepository::class.java)
         collabRepository = mock(CollabRepository::class.java)
         userRepository = mock(UserRepository::class.java)
         publisher = mock(ApplicationEventPublisher::class.java)
 
         service = CollabFeedbackServiceImpl(
             feedbackRepository,
-            feedbackLikeRepository,
             collabRepository,
             userRepository,
             publisher
@@ -102,8 +99,6 @@ class CollabFeedbackServiceTest {
         assertTrue(response.author.isCurrentUser)
         assertFalse(response.author.isProjectLead)
         assertNull(response.parentFeedbackId)
-        assertEquals(0, response.likesCount)
-        assertFalse(response.isLiked)
 
         verify(publisher, times(1)).publishEvent(any(CollabFeedbackEvent::class.java))
     }
@@ -152,7 +147,7 @@ class CollabFeedbackServiceTest {
     }
 
     @Test
-    fun `getFeedbackForCollab returns sorted list with like and reply counts`() {
+    fun `getFeedbackForCollab returns sorted list with reply counts`() {
         val parentId = UUID.randomUUID()
         val parent = CollabFeedbackEntity(
             id = parentId,
@@ -173,7 +168,6 @@ class CollabFeedbackServiceTest {
 
         `when`(collabRepository.findById(collabId)).thenReturn(Optional.of(collabEntity))
         `when`(feedbackRepository.findAllByCollabIdOrderByCreatedAtAsc(collabId)).thenReturn(listOf(parent, reply))
-        `when`(feedbackLikeRepository.findAllByFeedbackIdIn(anyList())).thenReturn(emptyList())
 
         val result = service.getFeedbackForCollab(collabId, authorUid)
 
@@ -185,36 +179,6 @@ class CollabFeedbackServiceTest {
 
         // Reply is second
         assertEquals(parentId.toString(), result[1].parentFeedbackId)
-    }
-
-    @Test
-    fun `toggleLike adds like when not liked and removes like when already liked`() {
-        val feedbackId = UUID.randomUUID()
-        val feedback = CollabFeedbackEntity(
-            id = feedbackId,
-            collab = collabEntity,
-            author = peerUser,
-            content = "Feedback"
-        )
-
-        `when`(collabRepository.findById(collabId)).thenReturn(Optional.of(collabEntity))
-        `when`(feedbackRepository.findById(feedbackId)).thenReturn(Optional.of(feedback))
-        `when`(userRepository.findById(peerUid)).thenReturn(Optional.of(peerUser))
-        `when`(feedbackLikeRepository.findByFeedbackIdAndUserUid(feedbackId, peerUid)).thenReturn(Optional.empty())
-        `when`(feedbackLikeRepository.countByFeedbackId(feedbackId)).thenReturn(1)
-
-        val likeResponse = service.toggleLike(collabId, feedbackId, peerUid)
-        assertTrue(likeResponse.isLiked)
-        assertEquals(1, likeResponse.likesCount)
-
-        // Now toggle again to unlike
-        val existingLike = CollabFeedbackLikeEntity(id = UUID.randomUUID(), feedback = feedback, user = peerUser)
-        `when`(feedbackLikeRepository.findByFeedbackIdAndUserUid(feedbackId, peerUid)).thenReturn(Optional.of(existingLike))
-        `when`(feedbackLikeRepository.countByFeedbackId(feedbackId)).thenReturn(0)
-
-        val unlikeResponse = service.toggleLike(collabId, feedbackId, peerUid)
-        assertFalse(unlikeResponse.isLiked)
-        assertEquals(0, unlikeResponse.likesCount)
     }
 
     @Test

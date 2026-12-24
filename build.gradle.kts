@@ -35,8 +35,15 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-websocket")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.postgresql:postgresql:42.7.7")
+    implementation("org.flywaydb:flyway-core")
+    implementation("org.flywaydb:flyway-database-postgresql")
+    implementation("io.livekit:livekit-server:0.10.0")
     implementation(platform("software.amazon.awssdk:bom:2.29.26"))
     implementation("software.amazon.awssdk:s3")
+    implementation("software.amazon.awssdk:dynamodb")
+    implementation("software.amazon.awssdk:apigatewaymanagementapi")
+    implementation("software.amazon.awssdk:sqs")
+    implementation("software.amazon.awssdk:sesv2")
 
     // AWS Lambda Support
     implementation("com.amazonaws.serverless:aws-serverless-java-container-springboot3:2.1.0")
