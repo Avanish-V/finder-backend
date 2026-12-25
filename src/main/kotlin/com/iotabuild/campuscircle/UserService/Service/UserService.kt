@@ -14,6 +14,7 @@ import com.iotabuild.campuscircle.UserService.Repository.UserMatchPreferenceRepo
 import com.iotabuild.campuscircle.UserService.Repository.UserRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Instant
 
 @Service
 class UserService(
@@ -22,20 +23,32 @@ class UserService(
     private val connectionRepository: ConnectionRepository,
     private val userQueryService: UserQueryService,
     private val matchPreferenceRepository: MatchPreferenceRepository,
-    private val userMatchPreferenceRepository: UserMatchPreferenceRepository
+    private val userMatchPreferenceRepository: UserMatchPreferenceRepository,
+    private val userActivityTouchService: UserActivityTouchService? = null
 ) {
 
     @Transactional
-    fun getOrCreateUser(firebaseToken: FirebaseToken): UserEntity {                
-        return userRepository.findById(firebaseToken.uid).orElseGet {
-            val newUser = UserEntity(
-                uid = firebaseToken.uid,
-                email = firebaseToken.email ?: "",
-                image = firebaseToken.picture,
-                name = firebaseToken.name ?: ""
-            )
-            userRepository.save(newUser)
+    fun getOrCreateUser(firebaseToken: FirebaseToken): UserEntity {
+        val existing = userRepository.findById(firebaseToken.uid).orElse(null)
+        if (existing != null) {
+            existing.lastActiveAt = Instant.now()
+            existing.appStatus = "ACTIVE"
+            return userRepository.save(existing)
         }
+
+        val now = Instant.now()
+        val newUser = UserEntity(
+            uid = firebaseToken.uid,
+            email = firebaseToken.email ?: "",
+            image = firebaseToken.picture,
+            name = firebaseToken.name ?: "",
+            createdAt = now,
+            lastActiveAt = now,
+            appStatus = "ACTIVE"
+        )
+        val saved = userRepository.save(newUser)
+        userActivityTouchService?.recordSignupEvent(saved.uid)
+        return saved
     }
 
     @Transactional

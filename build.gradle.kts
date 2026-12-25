@@ -32,6 +32,7 @@ dependencies {
 
     implementation("com.google.firebase:firebase-admin:9.2.0") // Firebase Admin SDK
     implementation("org.springframework.boot:spring-boot-starter-security") // ✅ for HttpSecurity
+    implementation("org.springframework.security:spring-security-oauth2-jose") // Supabase JWKS/JWT verification
     implementation("org.springframework.boot:spring-boot-starter-websocket")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.postgresql:postgresql:42.7.7")

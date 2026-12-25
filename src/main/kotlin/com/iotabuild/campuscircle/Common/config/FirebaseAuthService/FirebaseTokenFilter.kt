@@ -1,6 +1,7 @@
 package com.iotabuild.campuscircle.Common.config.FirebaseAuthService
 
 import com.google.firebase.auth.FirebaseAuth
+import com.iotabuild.campuscircle.UserService.Service.UserActivityTouchService
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -11,7 +12,8 @@ import org.springframework.web.filter.OncePerRequestFilter
 
 @Component
 class FirebaseTokenFilter(
-    private val firebaseAuth: FirebaseAuth
+    private val firebaseAuth: FirebaseAuth,
+    private val userActivityTouchService: UserActivityTouchService? = null
 ) : OncePerRequestFilter() {
 
     /**
@@ -43,6 +45,7 @@ class FirebaseTokenFilter(
                 request.setAttribute("firebaseUser", decodedToken)
                 val auth = UsernamePasswordAuthenticationToken(decodedToken.uid, null, emptyList())
                 SecurityContextHolder.getContext().authentication = auth
+                userActivityTouchService?.touchActivity(decodedToken.uid)
             } catch (e: Exception) {
                 println("Firebase Token Error: ${e.message}")
                 e.printStackTrace()
@@ -68,6 +71,7 @@ class FirebaseTokenFilter(
 
         return path == "/ping" ||
                 path == "/error" ||
+                path.startsWith("/api/v1/admin/") ||
                 path == "/api/v1/webhooks/livekit" ||
                 path == "/api/v1/voice/reconcile" ||
                 path.startsWith("/test/") ||

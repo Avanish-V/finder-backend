@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonManagedReference
 import com.iotabuild.campuscircle.Skills.SkillDto
 import jakarta.persistence.*
 import org.hibernate.annotations.JdbcTypeCode
+import java.time.Instant
 
 @Entity
 @Table(name = "users")
@@ -44,7 +45,16 @@ class UserEntity(
 
     /** Total aura points accumulated by the user. */
     @Column(name = "aura_points", nullable = false)
-    var auraPoints: Int = 0
+    var auraPoints: Int = 0,
+
+    @Column(name = "created_at")
+    var createdAt: Instant? = null,
+
+    @Column(name = "last_active_at")
+    var lastActiveAt: Instant? = null,
+
+    @Column(name = "app_status", nullable = false)
+    var appStatus: String = "ACTIVE"
 
 )
 
