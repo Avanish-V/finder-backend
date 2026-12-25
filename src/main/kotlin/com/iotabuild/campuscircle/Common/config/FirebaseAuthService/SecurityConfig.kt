@@ -3,6 +3,7 @@ package com.iotabuild.campuscircle.Common.config.FirebaseAuthService
 import com.iotabuild.campuscircle.admin.security.AdminSecurityProperties
 import com.iotabuild.campuscircle.admin.security.AdminTokenFilter
 import jakarta.servlet.http.HttpServletResponse
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.annotation.Order
@@ -21,6 +22,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 class SecurityConfig(
     private val firebaseTokenFilter: FirebaseTokenFilter,
     private val adminTokenFilter: AdminTokenFilter,
