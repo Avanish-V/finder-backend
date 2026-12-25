@@ -1,6 +1,7 @@
 package com.iotabuild.campuscircle.admin.security
 
 import jakarta.annotation.PostConstruct
+import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.core.env.Environment
 import org.springframework.stereotype.Component
@@ -10,6 +11,8 @@ import org.springframework.stereotype.Component
 class AdminSecurityProperties(
     private val environment: Environment
 ) {
+    private val log = LoggerFactory.getLogger(AdminSecurityProperties::class.java)
+
     var supabaseUrl: String = ""
     var issuer: String = ""
     var jwksUri: String = ""
@@ -43,24 +46,24 @@ class AdminSecurityProperties(
 
     fun resolvedAllowedOrigins(): List<String> {
         val fromEnv = envOrBlank("ADMIN_ALLOWED_ORIGINS")
-        if (fromEnv.isNotEmpty()) {
-            return fromEnv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val raw = if (fromEnv.isNotEmpty()) {
+            fromEnv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        } else {
+            allowedOrigins
         }
-        return allowedOrigins
+        return raw.map { it.trimEnd('/') }.filter { !it.contains("*") }
     }
 
     @PostConstruct
     fun validateInProd() {
         if ("prod" in environment.activeProfiles) {
-            require(resolvedIssuer().isNotBlank()) {
-                "collabit.admin.auth.issuer or SUPABASE_URL must be configured in prod"
+            if (resolvedIssuer().isBlank() || resolvedJwksUri().isBlank()) {
+                // Non-HTTP worker Lambdas share this Spring context without admin auth env vars;
+                // SupabaseJwtVerifier still fails closed (401) if /api/v1/admin/** is ever called.
+                log.warn("Admin JWT issuer/JWKS not configured; admin endpoints will reject all requests.")
             }
-            require(resolvedJwksUri().isNotBlank()) {
-                "collabit.admin.auth.jwks-uri or SUPABASE_URL must be configured in prod"
-            }
-            val origins = resolvedAllowedOrigins()
-            require(origins.isNotEmpty() && origins.none { it.contains("*") }) {
-                "collabit.admin.auth.allowed-origins / ADMIN_ALLOWED_ORIGINS must list explicit origins without wildcards in prod"
+            if (resolvedAllowedOrigins().isEmpty()) {
+                log.warn("No explicit ADMIN_ALLOWED_ORIGINS configured for prod admin CORS.")
             }
         }
     }
