@@ -402,8 +402,8 @@ Resources:
               - Effect: Allow
                 Action:
                   - ses:SendEmail
-                Resource:
-                  - !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/collabbit.in"
+                  - ses:SendRawEmail
+                Resource: "*"
 
   PushOutboxPublisherFunction:
     Type: AWS::Serverless::Function

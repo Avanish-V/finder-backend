@@ -79,7 +79,14 @@ class SesEmailAdapter(
             EmailProviderResult.PermanentFailure("SES_ACCOUNT_SUSPENDED")
         } catch (ex: SesV2Exception) {
             val retryable = ex.statusCode() >= 500 || ex.statusCode() == 429
-            log.warn("SES error dispatchId={} status={} retryable={}", command.dispatchId, ex.statusCode(), retryable)
+            log.warn(
+                "SES error dispatchId={} status={} retryable={} code={} msg={}",
+                command.dispatchId,
+                ex.statusCode(),
+                retryable,
+                ex.awsErrorDetails()?.errorCode(),
+                ex.awsErrorDetails()?.errorMessage()
+            )
             if (retryable) {
                 EmailProviderResult.RetryableFailure("SES_HTTP_${ex.statusCode()}")
             } else {
